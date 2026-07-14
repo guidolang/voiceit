@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">VoiceIt App Icon</title>
+  <desc id="desc">A solid white audio waveform transforms into four right-facing quarter-circle speaker waves.</desc>
+
+  <defs>
+    <linearGradient id="background-gradient" x1="92" y1="80" x2="932" y2="944" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#214F91"/>
+      <stop offset="1" stop-color="#122A54"/>
+    </linearGradient>
+  </defs>
+
+  <g id="background">
+    <rect width="1024" height="1024" fill="url(#background-gradient)"/>
+  </g>
+
+  <g id="waveform" fill="none" stroke="#FFFFFF" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M126 512H170L199 477L233 551L274 410L317 610L360 443L402 574L441 473L476 548L512 512"/>
+  </g>
+
+  <g id="transition-point">
+    <circle cx="512" cy="512" r="18" fill="#FFFFFF"/>
+  </g>
+
+  <g id="speaker-waves" fill="none" stroke="#FFFFFF" stroke-width="34" stroke-linecap="round">
+    <path d="M604.568 455.432A80 80 0 0 1 604.568 568.568"/>
+    <path d="M668.208 391.792A170 170 0 0 1 668.208 632.208"/>
+    <path d="M731.848 328.152A260 260 0 0 1 731.848 695.848"/>
+    <path d="M795.487 264.513A350 350 0 0 1 795.487 759.487"/>
+  </g>
+</svg>

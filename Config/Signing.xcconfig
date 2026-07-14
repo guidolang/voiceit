@@ -1,0 +1,6 @@
+VOICEIT_DEVELOPMENT_TEAM =
+VOICEIT_BUNDLE_IDENTIFIER = com.guidolang.voiceit
+VOICEIT_TEST_BUNDLE_IDENTIFIER = com.guidolang.voiceit.tests
+VOICEIT_UI_TEST_BUNDLE_IDENTIFIER = com.guidolang.voiceit.uitests
+
+#include? "LocalSigning.xcconfig"

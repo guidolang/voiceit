@@ -1,0 +1,14 @@
+# Xcode
+DerivedData/
+build/
+*.xcuserstate
+xcuserdata/
+
+# Local signing overrides
+Config/LocalSigning.xcconfig
+
+# macOS
+.DS_Store
+
+# Swift Package Manager
+.build/
