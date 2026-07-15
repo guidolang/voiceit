@@ -115,6 +115,7 @@ final class SoundboardViewModel: ObservableObject {
             let insertionIndex = min(target + (placeAfter ? 1 : 0), updated.count)
             updated.insert(moved, at: insertionIndex)
         }
+        guard updated.map(\.id) != tiles.map(\.id) else { return }
         do {
             tiles = try store.reorder(updated)
         } catch {

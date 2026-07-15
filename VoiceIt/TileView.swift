@@ -35,26 +35,37 @@ struct VoiceTileView: View {
 
     private var savedColor: Color { Color(hex: tile.colorHex) }
     private var savedForeground: Color { TileContrast.foreground(for: tile.colorHex) }
+    private var savedOutline: Color {
+        let value = UInt64(tile.colorHex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted), radix: 16) ?? 0
+        let darkeningFactor = 0.62
+        return Color(
+            .sRGB,
+            red: Double((value >> 16) & 0xFF) / 255 * darkeningFactor,
+            green: Double((value >> 8) & 0xFF) / 255 * darkeningFactor,
+            blue: Double(value & 0xFF) / 255 * darkeningFactor,
+            opacity: 1
+        )
+    }
 
     var body: some View {
         ZStack {
             if let playbackProgress {
-                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.white)
+                ButtonFace(color: .white)
                 TileTitleView(title: tile.title, color: .black)
                 ZStack {
-                    savedColor
+                    ButtonFace(color: savedColor)
                     TileTitleView(title: tile.title, color: savedForeground)
                 }
                 .mask(ClockWedge(progress: playbackProgress))
             } else {
-                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(savedColor)
+                ButtonFace(color: savedColor)
                 TileTitleView(title: tile.title, color: savedForeground)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(savedColor, lineWidth: 3)
+                .stroke(savedOutline, lineWidth: 3)
         }
         .aspectRatio(1, contentMode: .fit)
         .modifier(JiggleModifier(active: isJiggling, direction: jiggleDirection))
@@ -66,32 +77,33 @@ struct VoiceTileView: View {
 }
 
 struct AddTileView: View {
-    @Environment(\.colorScheme) private var colorScheme
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(.white)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(.gray, lineWidth: 2)
+                }
+
+            Image(systemName: "plus")
+                .font(.system(size: 38, weight: .medium))
+                .foregroundStyle(.gray)
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .accessibilityLabel("Add voice tile")
+        .accessibilityIdentifier("add-tile")
+        .accessibilityHint("Tap to create a tile. Long press to rearrange saved tiles.")
+    }
+
+}
+
+private struct ButtonFace: View {
+    let color: Color
 
     var body: some View {
         RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .fill(VoiceItSurface.background(for: colorScheme))
-            .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(tileOutline, lineWidth: 2)
-            }
-            .overlay {
-                Image(systemName: "plus")
-                    .font(.system(size: 38, weight: .medium))
-                    .foregroundStyle(plusColor)
-            }
-            .aspectRatio(1, contentMode: .fit)
-            .accessibilityLabel("Add voice tile")
-            .accessibilityIdentifier("add-tile")
-            .accessibilityHint("Tap to create a tile. Long press to rearrange saved tiles.")
-    }
-
-    private var tileOutline: Color {
-        colorScheme == .dark ? .white : .gray
-    }
-
-    private var plusColor: Color {
-        VoiceItSurface.primaryOutline(for: colorScheme)
+            .fill(color)
     }
 }
 

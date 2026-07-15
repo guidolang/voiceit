@@ -184,6 +184,11 @@ private struct TileMoveDropDelegate: DropDelegate {
         DropProposal(operation: .move)
     }
 
+    func dropEntered(info: DropInfo) {
+        guard let draggedID else { return }
+        onMove(draggedID, targetID, info.location.x > tileWidth / 2)
+    }
+
     func performDrop(info: DropInfo) -> Bool {
         guard let draggedID else { return false }
         onMove(draggedID, targetID, info.location.x > tileWidth / 2)
