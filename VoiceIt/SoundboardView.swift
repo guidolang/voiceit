@@ -1,4 +1,5 @@
 import SwiftUI
+import TipKit
 import UIKit
 import UniformTypeIdentifiers
 
@@ -7,6 +8,7 @@ struct SoundboardView: View {
     @StateObject private var model = SoundboardViewModel()
     @State private var tileFrames: [String: CGRect] = [:]
     @State private var draggedGridID: String?
+    private let addAndEditTilesTip = AddAndEditTilesTip()
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)
 
     private enum GridEntry: Identifiable {
@@ -22,13 +24,17 @@ struct SoundboardView: View {
     }
 
     private var gridEntries: [GridEntry] {
-        model.tiles.map(GridEntry.tile) + [.add]
+        var entries = model.tiles.map(GridEntry.tile)
+        if model.isJiggleMode || model.tiles.isEmpty {
+            entries.append(.add)
+        }
+        return entries
     }
 
     var body: some View {
         NavigationStack {
             ZStack {
-                Color(uiColor: .systemBackground)
+                (model.isJiggleMode ? Color.gray : Color(uiColor: .systemBackground))
                     .ignoresSafeArea()
 
                 ScrollView {
@@ -87,6 +93,16 @@ struct SoundboardView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { model.stopForInactivity() }
         }
+        .onChange(of: model.tiles.count) { previousCount, currentCount in
+            if previousCount == 0 && currentCount > 0 {
+                AddAndEditTilesTip.hasCreatedFirstTile = true
+            }
+        }
+        .onChange(of: model.isJiggleMode) { _, isJiggleMode in
+            if isJiggleMode {
+                addAndEditTilesTip.invalidate(reason: .actionPerformed)
+            }
+        }
     }
 
     @ViewBuilder
@@ -109,8 +125,16 @@ struct SoundboardView: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
 
+        let tippedTileView = Group {
+            if tile.id == model.tiles.first?.id {
+                tileView.popoverTip(addAndEditTilesTip, arrowEdge: .top)
+            } else {
+                tileView
+            }
+        }
+
         if model.isJiggleMode {
-            tileView
+            tippedTileView
                 .onTapGesture { model.edit(tile) }
                 .onDrag {
                     draggedGridID = tile.id.uuidString
@@ -126,7 +150,7 @@ struct SoundboardView: View {
                     )
                 )
         } else {
-            tileView
+            tippedTileView
                 .onTapGesture { model.tap(tile) }
                 .highPriorityGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
                     model.enterJiggleMode()
