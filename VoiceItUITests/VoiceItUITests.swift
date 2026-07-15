@@ -31,9 +31,12 @@ final class VoiceItUITests: XCTestCase {
         app.launch()
 
         let tile = app.descendants(matching: .any)["voice-tile-11111111-1111-1111-1111-111111111111"]
+        let addTile = app.descendants(matching: .any)["add-tile"]
         XCTAssertTrue(tile.waitForExistence(timeout: 3))
+        XCTAssertFalse(addTile.exists)
         tile.press(forDuration: 0.7)
         XCTAssertTrue(app.descendants(matching: .any)["jiggle-mode"].waitForExistence(timeout: 2))
+        XCTAssertTrue(addTile.waitForExistence(timeout: 2))
         tile.tap()
         XCTAssertTrue(app.navigationBars["Edit Voice Tile"].waitForExistence(timeout: 2))
         let duplicate = app.buttons["Duplicate"]
