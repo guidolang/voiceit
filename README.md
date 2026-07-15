@@ -1,6 +1,14 @@
 # VoiceIt
 
-VoiceIt is a simple iPhone soundboard for parents of minimally verbal children. Record a voice sample, trim it, give it a title and color, then play it back from a large tile. Tiles can be reordered, duplicated, or shared, and everything stays on the device unless a recording is explicitly shared.
+## Problem
+
+As a parent of a minimally verbal child, I wanted an easy way to record and play back the words my child can say, so that we could use those recordings to play, communicate, and share moments with our family.
+
+I needed a simple iPhone app that would let me record, edit, and save spoken words as visually distinct tiles, then play each recording by tapping its tile. Most soundboard and sampling apps I found were designed for music production and included advanced features that made them unnecessarily complicated for this purpose.
+
+That’s why I built VoiceIt.
+
+VoiceIt is a simple soundboard that lets parents record, edit, play back, and share recordings of their child’s spoken words. It’s designed to be easy and engaging to use, with the goal of encouraging play, communication, and additional verbalizations.
 
 <p align="center">
   <img src="docs/voiceit-demo.gif" alt="VoiceIt app demonstration" width="320">
