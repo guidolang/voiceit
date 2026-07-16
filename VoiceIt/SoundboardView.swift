@@ -34,7 +34,9 @@ struct SoundboardView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                (model.isJiggleMode ? Color.gray : Color(uiColor: .systemBackground))
+                (model.isJiggleMode || model.tiles.isEmpty
+                    ? Color.gray
+                    : Color(uiColor: .systemBackground))
                     .ignoresSafeArea()
 
                 ScrollView {
