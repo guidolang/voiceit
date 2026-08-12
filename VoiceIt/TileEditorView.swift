@@ -10,25 +10,33 @@ struct TileEditorView: View {
     @State private var waveformSamples: [Float] = []
     @State private var showDeleteConfirmation = false
     @State private var showDuplicateConfirmation = false
+    @State private var recordingPendingDeletion: TileRecordingDraft?
     @State private var showMicrophoneSettings = false
     @State private var shareItem: SharedAudioItem?
     @State private var shareDirectoryURL: URL?
     @State private var errorMessage: String?
+    @State private var previewSourceID: UUID?
+    @State private var recordingStartedAt: Date?
+    @State private var pendingArchivedRecordingID: UUID?
+    @State private var temporaryDraftURLs: Set<URL> = []
 
     let onSave: (TileEditorDraft) throws -> Void
     let onDuplicate: (UUID) throws -> Void
     let onDelete: (UUID) throws -> Void
+    let onSetVisibility: (UUID, Bool) throws -> Void
 
     init(
         draft: TileEditorDraft,
         onSave: @escaping (TileEditorDraft) throws -> Void,
         onDuplicate: @escaping (UUID) throws -> Void,
-        onDelete: @escaping (UUID) throws -> Void
+        onDelete: @escaping (UUID) throws -> Void,
+        onSetVisibility: @escaping (UUID, Bool) throws -> Void
     ) {
         _draft = State(initialValue: draft)
         self.onSave = onSave
         self.onDuplicate = onDuplicate
         self.onDelete = onDelete
+        self.onSetVisibility = onSetVisibility
     }
 
     var body: some View {
@@ -36,6 +44,7 @@ struct TileEditorView: View {
             ScrollView {
                 VStack(spacing: 22) {
                     audioSection
+                    if !draft.previousRecordings.isEmpty { previousRecordingsSection }
                     titleSection
                     colorSection
                     if draft.tileID != nil { existingTileActions }
@@ -54,7 +63,7 @@ struct TileEditorView: View {
                         .accessibilityIdentifier("save-tile")
                 }
             }
-            .interactiveDismissDisabled(recorder.isRecording)
+            .interactiveDismissDisabled(true)
             .alert("Microphone Access Needed", isPresented: $showMicrophoneSettings) {
                 Button("Cancel", role: .cancel) {}
                 Button("Open Settings") {
@@ -83,15 +92,26 @@ struct TileEditorView: View {
             } message: {
                 Text("Do you want to duplicate this tile?")
             }
+            .alert("Delete Recording?", isPresented: Binding(
+                get: { recordingPendingDeletion != nil },
+                set: { if !$0 { recordingPendingDeletion = nil } }
+            )) {
+                Button("Cancel", role: .cancel) { recordingPendingDeletion = nil }
+                Button("Delete", role: .destructive) { deletePendingRecording() }
+            } message: {
+                if let recordingPendingDeletion {
+                    Text("Do you want to delete the recording from \(formattedDate(recordingPendingDeletion.recordedAt))?")
+                }
+            }
             .sheet(item: $shareItem, onDismiss: cleanupSharedAudio) { item in
                 ActivityViewController(items: [item.url]) {
                     shareItem = nil
                 }
             }
         }
-        .presentationDetents([.large])
         .onAppear {
             recorder.onFinished = { url, duration in recordingFinished(url: url, duration: duration) }
+            recorder.onDiscarded = { recordingDiscarded() }
             loadWaveform()
         }
         .onDisappear {
@@ -120,7 +140,7 @@ struct TileEditorView: View {
     private var colorSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Background Color").font(.headline)
-            SpectrumColorPicker(colorHex: $draft.colorHex)
+            CollapsibleSpectrumColorPicker(colorHex: $draft.colorHex)
         }
     }
 
@@ -137,12 +157,12 @@ struct TileEditorView: View {
                 .accessibilityIdentifier("record-audio")
 
                 controlButton(
-                    preview.isPlaying ? "Stop" : "Play",
-                    systemImage: preview.isPlaying ? "stop.fill" : "play.fill",
+                    isCurrentPreviewPlaying ? "Stop" : "Play",
+                    systemImage: isCurrentPreviewPlaying ? "stop.fill" : "play.fill",
                     tint: .blue,
                     disabled: draft.audioURL == nil || recorder.isRecording
                 ) {
-                    preview.isPlaying ? preview.stop() : playPreview()
+                    isCurrentPreviewPlaying ? stopPreview() : playCurrentPreview()
                 }
             }
 
@@ -160,10 +180,10 @@ struct TileEditorView: View {
                     trimStart: draft.trimStart,
                     trimEnd: draft.trimEnd,
                     duration: draft.duration,
-                    playbackProgress: preview.isPlaying ? preview.progress : nil,
+                    playbackProgress: isCurrentPreviewPlaying ? preview.progress : nil,
                     showsTrimHandles: true
                 ) { start, end in
-                    preview.stop()
+                    stopPreview()
                     draft.trimStart = start
                     draft.trimEnd = end
                 }
@@ -174,6 +194,47 @@ struct TileEditorView: View {
             }
 
         }
+    }
+
+    private var previousRecordingsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Previous Recordings").font(.headline)
+            ForEach(draft.previousRecordings.sorted { $0.recordedAt > $1.recordedAt }) { recording in
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(formattedDate(recording.recordedAt))
+                            .font(.subheadline.weight(.medium))
+                        Text("\(recording.duration, format: .number.precision(.fractionLength(1))) sec")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("\(recording.duration, format: .number.precision(.fractionLength(1))) seconds")
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        togglePreviousPreview(recording)
+                    } label: {
+                        Image(systemName: isPreviewing(recording) ? "stop.fill" : "play.fill")
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel(isPreviewing(recording) ? "Stop recording" : "Play recording")
+
+                    Button("Use") { usePreviousRecording(recording.id) }
+                        .buttonStyle(.bordered)
+                        .accessibilityLabel("Use recording from \(formattedDate(recording.recordedAt))")
+
+                    Button(role: .destructive) {
+                        recordingPendingDeletion = recording
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Delete recording from \(formattedDate(recording.recordedAt))")
+                }
+                .padding(10)
+                .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+        .disabled(recorder.isRecording)
     }
 
     private var existingTileActions: some View {
@@ -196,6 +257,15 @@ struct TileEditorView: View {
             }
             .disabled(draft.audioURL == nil || recorder.isRecording)
             .accessibilityIdentifier("share-tile")
+
+            EditorActionButton(
+                title: draft.isHidden ? "Show" : "Hide",
+                color: VoiceItSurface.primaryOutline(for: colorScheme),
+                background: VoiceItSurface.background(for: colorScheme)
+            ) {
+                setVisibility()
+            }
+            .accessibilityIdentifier("toggle-tile-visibility")
 
             EditorActionButton(
                 title: "Delete",
@@ -228,10 +298,15 @@ struct TileEditorView: View {
     }
 
     private func beginRecording() {
-        preview.stop()
+        stopPreview()
         Task {
             do {
                 try await recorder.start()
+                recordingStartedAt = Date()
+                if draft.audioURL != nil {
+                    pendingArchivedRecordingID = draft.audioRecordingID
+                    draft.archiveCurrentRecording()
+                }
             } catch AudioServiceError.microphoneDenied {
                 showMicrophoneSettings = true
             } catch {
@@ -241,14 +316,24 @@ struct TileEditorView: View {
     }
 
     private func recordingFinished(url: URL, duration: TimeInterval) {
-        if let oldURL = draft.audioURL, isTemporaryDraft(oldURL), oldURL != url {
-            try? FileManager.default.removeItem(at: oldURL)
-        }
+        temporaryDraftURLs.insert(url)
         draft.audioURL = url
+        draft.audioRecordingID = UUID()
+        draft.originalAudioFilename = nil
+        draft.audioRecordedAt = recordingStartedAt ?? Date()
         draft.duration = duration
         draft.trimStart = 0
         draft.trimEnd = duration
+        recordingStartedAt = nil
+        pendingArchivedRecordingID = nil
         loadWaveform()
+    }
+
+    private func recordingDiscarded() {
+        guard let pendingArchivedRecordingID else { return }
+        draft.previousRecordings.removeAll { $0.id == pendingArchivedRecordingID }
+        self.pendingArchivedRecordingID = nil
+        recordingStartedAt = nil
     }
 
     private func loadWaveform() {
@@ -261,13 +346,63 @@ struct TileEditorView: View {
         }
     }
 
-    private func playPreview() {
+    private func playCurrentPreview() {
         guard let url = draft.audioURL else { return }
         do {
+            preview.stop()
+            previewSourceID = nil
             try preview.playPreview(url: url, from: draft.trimStart, to: draft.trimEnd)
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    private var isCurrentPreviewPlaying: Bool {
+        preview.isPlaying && previewSourceID == nil
+    }
+
+    private func isPreviewing(_ recording: TileRecordingDraft) -> Bool {
+        preview.isPlaying && previewSourceID == recording.id
+    }
+
+    private func togglePreviousPreview(_ recording: TileRecordingDraft) {
+        if isPreviewing(recording) {
+            stopPreview()
+            return
+        }
+        do {
+            preview.stop()
+            previewSourceID = recording.id
+            try preview.playPreview(
+                url: recording.audioURL,
+                from: recording.trimStart,
+                to: recording.trimEnd
+            )
+        } catch {
+            previewSourceID = nil
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func stopPreview() {
+        preview.stop()
+        previewSourceID = nil
+    }
+
+    private func usePreviousRecording(_ id: UUID) {
+        stopPreview()
+        if draft.usePreviousRecording(id: id) { loadWaveform() }
+    }
+
+    private func deletePendingRecording() {
+        guard let recordingPendingDeletion else { return }
+        if previewSourceID == recordingPendingDeletion.id { stopPreview() }
+        draft.previousRecordings.removeAll { $0.id == recordingPendingDeletion.id }
+        self.recordingPendingDeletion = nil
+    }
+
+    private func formattedDate(_ date: Date) -> String {
+        date.formatted(date: .abbreviated, time: .shortened)
     }
 
     private func save() {
@@ -289,6 +424,16 @@ struct TileEditorView: View {
         }
     }
 
+    private func setVisibility() {
+        guard let id = draft.tileID else { return }
+        do {
+            try onSetVisibility(id, !draft.isHidden)
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     private func duplicateTile() {
         guard let id = draft.tileID else { return }
         do {
@@ -301,7 +446,7 @@ struct TileEditorView: View {
 
     private func shareAudio() {
         guard let sourceURL = draft.audioURL else { return }
-        preview.stop()
+        stopPreview()
         cleanupSharedAudio()
 
         do {
@@ -339,6 +484,6 @@ struct TileEditorView: View {
     }
 
     private func removeTemporaryDraftIfNeeded() {
-        if let url = draft.audioURL, isTemporaryDraft(url) { try? FileManager.default.removeItem(at: url) }
+        temporaryDraftURLs.forEach { try? FileManager.default.removeItem(at: $0) }
     }
 }

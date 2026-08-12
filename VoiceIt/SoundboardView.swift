@@ -24,17 +24,22 @@ struct SoundboardView: View {
     }
 
     private var gridEntries: [GridEntry] {
-        var entries = model.tiles.map(GridEntry.tile)
-        if model.isJiggleMode || model.tiles.isEmpty {
+        let displayedTiles = model.isJiggleMode ? model.tiles : model.tiles.filter { !$0.isHidden }
+        var entries = displayedTiles.map(GridEntry.tile)
+        if model.isJiggleMode || displayedTiles.isEmpty {
             entries.append(.add)
         }
         return entries
     }
 
+    private var hasNoVisibleTiles: Bool {
+        !model.tiles.contains { !$0.isHidden }
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
-                (model.isJiggleMode || model.tiles.isEmpty
+                (model.isJiggleMode || hasNoVisibleTiles
                     ? Color.gray
                     : Color(uiColor: .systemBackground))
                     .ignoresSafeArea()
@@ -75,12 +80,13 @@ struct SoundboardView: View {
                     }
                 }
             )
-            .sheet(item: $model.editorDraft) { draft in
+            .fullScreenCover(item: $model.editorDraft) { draft in
                 TileEditorView(
                     draft: draft,
                     onSave: { try model.save($0) },
                     onDuplicate: { try model.duplicate(tileID: $0) },
-                    onDelete: { try model.delete(tileID: $0) }
+                    onDelete: { try model.delete(tileID: $0) },
+                    onSetVisibility: { try model.setHidden(tileID: $0, isHidden: $1) }
                 )
             }
             .alert("VoiceIt", isPresented: Binding(
@@ -128,7 +134,7 @@ struct SoundboardView: View {
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
 
         let tippedTileView = Group {
-            if tile.id == model.tiles.first?.id {
+            if tile.id == (model.tiles.first(where: { !$0.isHidden }) ?? model.tiles.first)?.id {
                 tileView.popoverTip(addAndEditTilesTip, arrowEdge: .top)
             } else {
                 tileView

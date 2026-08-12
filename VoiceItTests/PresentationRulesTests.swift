@@ -52,4 +52,43 @@ final class PresentationRulesTests: XCTestCase {
         draft.title = "  "
         XCTAssertFalse(draft.canSave)
     }
+
+    func testUsingPreviousRecordingSwapsItWithCurrentRecording() {
+        let currentID = UUID()
+        let previousID = UUID()
+        let currentURL = URL(fileURLWithPath: "/tmp/current.m4a")
+        let previousURL = URL(fileURLWithPath: "/tmp/previous.m4a")
+        let currentDate = Date(timeIntervalSince1970: 200)
+        let previousDate = Date(timeIntervalSince1970: 100)
+        var draft = TileEditorDraft(
+            tileID: UUID(),
+            originalAudioFilename: "current.m4a",
+            title: "Hello",
+            colorHex: "#FFFFFF",
+            audioURL: currentURL,
+            audioRecordingID: currentID,
+            audioRecordedAt: currentDate,
+            duration: 2,
+            trimStart: 0.2,
+            trimEnd: 1.8,
+            previousRecordings: [TileRecordingDraft(
+                id: previousID,
+                originalAudioFilename: "previous.m4a",
+                audioURL: previousURL,
+                recordedAt: previousDate,
+                duration: 1,
+                trimStart: 0,
+                trimEnd: 1
+            )]
+        )
+
+        XCTAssertTrue(draft.usePreviousRecording(id: previousID))
+        XCTAssertEqual(draft.audioRecordingID, previousID)
+        XCTAssertEqual(draft.audioURL, previousURL)
+        XCTAssertEqual(draft.audioRecordedAt, previousDate)
+        XCTAssertEqual(draft.previousRecordings.map(\.id), [currentID])
+        XCTAssertEqual(draft.previousRecordings[0].audioURL, currentURL)
+        XCTAssertEqual(draft.previousRecordings[0].trimStart, 0.2)
+        XCTAssertEqual(draft.previousRecordings[0].trimEnd, 1.8)
+    }
 }

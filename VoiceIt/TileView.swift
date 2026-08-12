@@ -67,12 +67,26 @@ struct VoiceTileView: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(savedOutline, lineWidth: 3)
         }
+        .opacity(isJiggling && tile.isHidden ? 0.62 : 1)
+        .overlay(alignment: .topTrailing) {
+            if isJiggling && tile.isHidden {
+                Image(systemName: "eye.slash.fill")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(7)
+                    .background(.black.opacity(0.68), in: Circle())
+                    .padding(7)
+                    .accessibilityHidden(true)
+            }
+        }
         .aspectRatio(1, contentMode: .fit)
         .modifier(JiggleModifier(active: isJiggling, direction: jiggleDirection))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(tile.title)
+        .accessibilityLabel(tile.isHidden ? "Hidden, \(tile.title)" : tile.title)
         .accessibilityIdentifier("voice-tile-\(tile.id.uuidString)")
-        .accessibilityHint(isJiggling ? "Tap to edit. Drag to rearrange." : "Tap to play. Long press to rearrange tiles.")
+        .accessibilityHint(isJiggling
+            ? "Tap to edit. Drag to rearrange."
+            : "Tap to play. Long press to rearrange tiles.")
     }
 }
 

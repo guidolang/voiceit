@@ -28,8 +28,11 @@ final class SoundboardViewModel: ObservableObject {
 
     private static func defaultStore() -> VoiceTileStoring {
 #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-uiTestSeedTile") {
-            return UITestVoiceTileStore()
+        if ProcessInfo.processInfo.arguments.contains("-uiTestSeedTile") ||
+            ProcessInfo.processInfo.arguments.contains("-uiTestSeedHiddenTile") {
+            return UITestVoiceTileStore(
+                isHidden: ProcessInfo.processInfo.arguments.contains("-uiTestSeedHiddenTile")
+            )
         }
 #endif
         return VoiceTileStore()
@@ -61,16 +64,32 @@ final class SoundboardViewModel: ObservableObject {
     func edit(_ tile: VoiceTile) {
         playback.stop()
         let url = store.audioURL(for: tile)
-        let duration = (try? AVAudioPlayer(contentsOf: url).duration) ?? 0
+        let duration = tile.audioDuration > 0
+            ? tile.audioDuration
+            : (try? AVAudioPlayer(contentsOf: url).duration) ?? 0
         editorDraft = TileEditorDraft(
             tileID: tile.id,
             originalAudioFilename: tile.audioFilename,
             title: tile.title,
             colorHex: tile.colorHex,
             audioURL: url,
+            audioRecordingID: tile.audioRecordingID,
+            audioRecordedAt: tile.audioRecordedAt,
             duration: duration,
             trimStart: 0,
-            trimEnd: duration
+            trimEnd: duration,
+            previousRecordings: tile.previousRecordings.map { recording in
+                TileRecordingDraft(
+                    id: recording.id,
+                    originalAudioFilename: recording.audioFilename,
+                    audioURL: store.audioURL(for: recording),
+                    recordedAt: recording.recordedAt,
+                    duration: recording.duration,
+                    trimStart: 0,
+                    trimEnd: recording.duration
+                )
+            },
+            isHidden: tile.isHidden
         )
     }
 
@@ -99,6 +118,13 @@ final class SoundboardViewModel: ObservableObject {
         guard let tile = tiles.first(where: { $0.id == tileID }) else { return }
         playback.stop()
         tiles = try store.delete(tile, currentTiles: tiles)
+        editorDraft = nil
+    }
+
+    func setHidden(tileID: UUID, isHidden: Bool) throws {
+        guard let tile = tiles.first(where: { $0.id == tileID }) else { return }
+        playback.stop()
+        tiles = try store.setHidden(isHidden, for: tile, currentTiles: tiles)
         editorDraft = nil
     }
 
@@ -133,18 +159,28 @@ final class SoundboardViewModel: ObservableObject {
 
 #if DEBUG
 private final class UITestVoiceTileStore: VoiceTileStoring {
-    private var tiles = [VoiceTile(
-        id: UUID(uuidString: "11111111-1111-1111-1111-111111111111")!,
-        title: "Supercalifragilisticexpialidocious Hello",
-        colorHex: "#2D9CDB",
-        audioFilename: "ui-test.m4a",
-        order: 0,
-        createdAt: Date(timeIntervalSince1970: 0),
-        modifiedAt: Date(timeIntervalSince1970: 0)
-    )]
+    private var tiles: [VoiceTile]
+    private let testAudioURL: URL
+
+    init(isHidden: Bool) {
+        testAudioURL = Self.makeTestAudio()
+        tiles = [VoiceTile(
+            id: UUID(uuidString: "11111111-1111-1111-1111-111111111111")!,
+            title: "Supercalifragilisticexpialidocious Hello",
+            colorHex: "#2D9CDB",
+            audioFilename: "ui-test.m4a",
+            audioRecordedAt: Date(timeIntervalSince1970: 0),
+            audioDuration: 0.6,
+            isHidden: isHidden,
+            order: 0,
+            createdAt: Date(timeIntervalSince1970: 0),
+            modifiedAt: Date(timeIntervalSince1970: 0)
+        )]
+    }
 
     func load() throws -> [VoiceTile] { tiles }
-    func audioURL(for tile: VoiceTile) -> URL { URL(fileURLWithPath: "/dev/null") }
+    func audioURL(for tile: VoiceTile) -> URL { testAudioURL }
+    func audioURL(for recording: VoiceRecording) -> URL { testAudioURL }
     func save(_ draft: TileEditorDraft, currentTiles: [VoiceTile]) throws -> [VoiceTile] { currentTiles }
     func duplicate(_ tile: VoiceTile, currentTiles: [VoiceTile]) throws -> [VoiceTile] {
         var updated = currentTiles
@@ -162,6 +198,39 @@ private final class UITestVoiceTileStore: VoiceTileStoring {
     func delete(_ tile: VoiceTile, currentTiles: [VoiceTile]) throws -> [VoiceTile] {
         currentTiles.filter { $0.id != tile.id }
     }
+    func setHidden(_ isHidden: Bool, for tile: VoiceTile, currentTiles: [VoiceTile]) throws -> [VoiceTile] {
+        currentTiles.map { existing in
+            guard existing.id == tile.id else { return existing }
+            var updated = existing
+            updated.isHidden = isHidden
+            return updated
+        }
+    }
     func reorder(_ tiles: [VoiceTile]) throws -> [VoiceTile] { tiles }
+
+    deinit {
+        try? FileManager.default.removeItem(at: testAudioURL)
+    }
+
+    private static func makeTestAudio() -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VoiceItUITest-\(UUID().uuidString).m4a")
+        let sampleRate = 44_100.0
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: 128_000
+        ]
+        guard let file = try? AVAudioFile(forWriting: url, settings: settings),
+              let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
+              let buffer = AVAudioPCMBuffer(
+                pcmFormat: format,
+                frameCapacity: AVAudioFrameCount(0.6 * sampleRate)
+              ) else { return URL(fileURLWithPath: "/dev/null") }
+        buffer.frameLength = buffer.frameCapacity
+        try? file.write(from: buffer)
+        return url
+    }
 }
 #endif

@@ -4,9 +4,11 @@ import Foundation
 protocol VoiceTileStoring {
     func load() throws -> [VoiceTile]
     func audioURL(for tile: VoiceTile) -> URL
+    func audioURL(for recording: VoiceRecording) -> URL
     func save(_ draft: TileEditorDraft, currentTiles: [VoiceTile]) throws -> [VoiceTile]
     func duplicate(_ tile: VoiceTile, currentTiles: [VoiceTile]) throws -> [VoiceTile]
     func delete(_ tile: VoiceTile, currentTiles: [VoiceTile]) throws -> [VoiceTile]
+    func setHidden(_ isHidden: Bool, for tile: VoiceTile, currentTiles: [VoiceTile]) throws -> [VoiceTile]
     func reorder(_ tiles: [VoiceTile]) throws -> [VoiceTile]
 }
 
@@ -45,10 +47,7 @@ final class VoiceTileStore: VoiceTileStoring {
         } else {
             tiles = []
         }
-        let normalized = reindex(
-            tiles.filter { fileManager.fileExists(atPath: audioURL(for: $0).path) }
-                .sorted { $0.order < $1.order }
-        )
+        let normalized = reindex(tiles.compactMap(normalize).sorted { $0.order < $1.order })
         try reconcileAudioFiles(with: normalized)
         try cleanupDraftFiles()
         if normalized != tiles { try persist(normalized) }
@@ -59,34 +58,72 @@ final class VoiceTileStore: VoiceTileStoring {
         recordingsURL.appendingPathComponent(tile.audioFilename)
     }
 
+    func audioURL(for recording: VoiceRecording) -> URL {
+        recordingsURL.appendingPathComponent(recording.audioFilename)
+    }
+
     func save(_ draft: TileEditorDraft, currentTiles: [VoiceTile]) throws -> [VoiceTile] {
         guard let sourceURL = draft.audioURL else { throw VoiceTileStoreError.missingAudio }
         guard draft.trimEnd - draft.trimStart >= 0.25 else { throw VoiceTileStoreError.invalidTrim }
         try prepareDirectories()
 
-        let filename = UUID().uuidString + ".m4a"
-        let stagedURL = rootURL.appendingPathComponent("staged-" + filename)
-        let destinationURL = recordingsURL.appendingPathComponent(filename)
-        defer { try? fileManager.removeItem(at: stagedURL) }
-        try AudioTrimmer.export(sourceURL: sourceURL, destinationURL: stagedURL, start: draft.trimStart, end: draft.trimEnd)
-        try fileManager.moveItem(at: stagedURL, to: destinationURL)
+        var stagedURLs: [URL] = []
+        var createdURLs: [URL] = []
+        var didPersist = false
+        defer { stagedURLs.forEach { try? fileManager.removeItem(at: $0) } }
+        defer {
+            if !didPersist { createdURLs.forEach { try? fileManager.removeItem(at: $0) } }
+        }
+
+        let currentRecording = try materialize(
+            id: draft.audioRecordingID,
+            sourceURL: sourceURL,
+            originalFilename: nil,
+            recordedAt: draft.audioRecordedAt,
+            duration: draft.duration,
+            trimStart: draft.trimStart,
+            trimEnd: draft.trimEnd,
+            stagedURLs: &stagedURLs,
+            createdURLs: &createdURLs
+        )
+        let previousRecordings = try draft.previousRecordings.map { recording in
+            try materialize(
+                id: recording.id,
+                sourceURL: recording.audioURL,
+                originalFilename: recording.originalAudioFilename,
+                recordedAt: recording.recordedAt,
+                duration: recording.duration,
+                trimStart: recording.trimStart,
+                trimEnd: recording.trimEnd,
+                stagedURLs: &stagedURLs,
+                createdURLs: &createdURLs
+            )
+        }
 
         var tiles = currentTiles
         let now = Date()
         let trimmedTitle = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        var oldFilename: String?
         if let tileID = draft.tileID, let index = tiles.firstIndex(where: { $0.id == tileID }) {
-            oldFilename = tiles[index].audioFilename
             tiles[index].title = TitleRules.limited(trimmedTitle)
             tiles[index].colorHex = draft.colorHex
-            tiles[index].audioFilename = filename
+            tiles[index].audioFilename = currentRecording.audioFilename
+            tiles[index].audioRecordingID = currentRecording.id
+            tiles[index].audioRecordedAt = currentRecording.recordedAt
+            tiles[index].audioDuration = currentRecording.duration
+            tiles[index].previousRecordings = previousRecordings
+            tiles[index].isHidden = draft.isHidden
             tiles[index].modifiedAt = now
         } else {
             tiles.append(VoiceTile(
                 id: UUID(),
                 title: TitleRules.limited(trimmedTitle),
                 colorHex: draft.colorHex,
-                audioFilename: filename,
+                audioFilename: currentRecording.audioFilename,
+                audioRecordingID: currentRecording.id,
+                audioRecordedAt: currentRecording.recordedAt,
+                audioDuration: currentRecording.duration,
+                previousRecordings: previousRecordings,
+                isHidden: draft.isHidden,
                 order: tiles.count,
                 createdAt: now,
                 modifiedAt: now
@@ -96,12 +133,10 @@ final class VoiceTileStore: VoiceTileStoring {
         tiles = reindex(tiles)
         do {
             try persist(tiles)
-            if let oldFilename, oldFilename != filename {
-                try? fileManager.removeItem(at: recordingsURL.appendingPathComponent(oldFilename))
-            }
+            didPersist = true
+            try? reconcileAudioFiles(with: tiles)
             return tiles
         } catch {
-            try? fileManager.removeItem(at: destinationURL)
             throw error
         }
     }
@@ -110,6 +145,7 @@ final class VoiceTileStore: VoiceTileStoring {
         let updated = reindex(currentTiles.filter { $0.id != tile.id })
         try persist(updated)
         try? fileManager.removeItem(at: audioURL(for: tile))
+        tile.previousRecordings.forEach { try? fileManager.removeItem(at: audioURL(for: $0)) }
         return updated
     }
 
@@ -126,6 +162,11 @@ final class VoiceTileStore: VoiceTileStoring {
             title: tile.title,
             colorHex: tile.colorHex,
             audioFilename: filename,
+            audioRecordingID: UUID(),
+            audioRecordedAt: tile.audioRecordedAt,
+            audioDuration: tile.audioDuration,
+            previousRecordings: [],
+            isHidden: tile.isHidden,
             order: updated.count,
             createdAt: now,
             modifiedAt: now
@@ -138,6 +179,15 @@ final class VoiceTileStore: VoiceTileStoring {
             try? fileManager.removeItem(at: destinationURL)
             throw error
         }
+    }
+
+    func setHidden(_ isHidden: Bool, for tile: VoiceTile, currentTiles: [VoiceTile]) throws -> [VoiceTile] {
+        guard let index = currentTiles.firstIndex(where: { $0.id == tile.id }) else { return currentTiles }
+        var updated = currentTiles
+        updated[index].isHidden = isHidden
+        updated[index].modifiedAt = Date()
+        try persist(updated)
+        return updated
     }
 
     func reorder(_ tiles: [VoiceTile]) throws -> [VoiceTile] {
@@ -166,11 +216,71 @@ final class VoiceTileStore: VoiceTileStoring {
     }
 
     private func reconcileAudioFiles(with tiles: [VoiceTile]) throws {
-        let retained = Set(tiles.map(\.audioFilename))
+        let retained = Set(tiles.flatMap { tile in
+            [tile.audioFilename] + tile.previousRecordings.map(\.audioFilename)
+        })
         let files = try fileManager.contentsOfDirectory(at: recordingsURL, includingPropertiesForKeys: nil)
         for file in files where file.pathExtension.lowercased() == "m4a" && !retained.contains(file.lastPathComponent) {
             try? fileManager.removeItem(at: file)
         }
+    }
+
+    private func normalize(_ tile: VoiceTile) -> VoiceTile? {
+        let currentURL = audioURL(for: tile)
+        guard fileManager.fileExists(atPath: currentURL.path) else { return nil }
+        var normalized = tile
+        if normalized.audioRecordedAt == .distantPast {
+            normalized.audioRecordedAt = creationDate(for: currentURL) ?? tile.modifiedAt
+        }
+        if normalized.audioDuration <= 0 {
+            normalized.audioDuration = audioDuration(for: currentURL)
+        }
+        normalized.previousRecordings = tile.previousRecordings.compactMap { recording in
+            let url = audioURL(for: recording)
+            guard fileManager.fileExists(atPath: url.path) else { return nil }
+            var copy = recording
+            if copy.duration <= 0 { copy.duration = audioDuration(for: url) }
+            return copy
+        }
+        return normalized
+    }
+
+    private func materialize(
+        id: UUID,
+        sourceURL: URL,
+        originalFilename: String?,
+        recordedAt: Date,
+        duration: TimeInterval,
+        trimStart: TimeInterval,
+        trimEnd: TimeInterval,
+        stagedURLs: inout [URL],
+        createdURLs: inout [URL]
+    ) throws -> VoiceRecording {
+        let usesWholeRecording = trimStart <= 0.001 && abs(trimEnd - duration) <= 0.001
+        if let originalFilename,
+           usesWholeRecording,
+           sourceURL.standardizedFileURL == recordingsURL.appendingPathComponent(originalFilename).standardizedFileURL,
+           fileManager.fileExists(atPath: sourceURL.path) {
+            return VoiceRecording(id: id, audioFilename: originalFilename, recordedAt: recordedAt, duration: duration)
+        }
+
+        let filename = UUID().uuidString + ".m4a"
+        let stagedURL = rootURL.appendingPathComponent("staged-" + filename)
+        let destinationURL = recordingsURL.appendingPathComponent(filename)
+        stagedURLs.append(stagedURL)
+        try AudioTrimmer.export(sourceURL: sourceURL, destinationURL: stagedURL, start: trimStart, end: trimEnd)
+        try fileManager.moveItem(at: stagedURL, to: destinationURL)
+        createdURLs.append(destinationURL)
+        let selectedDuration = trimEnd - trimStart
+        return VoiceRecording(id: id, audioFilename: filename, recordedAt: recordedAt, duration: selectedDuration)
+    }
+
+    private func creationDate(for url: URL) -> Date? {
+        try? url.resourceValues(forKeys: [.creationDateKey]).creationDate
+    }
+
+    private func audioDuration(for url: URL) -> TimeInterval {
+        (try? AVAudioPlayer(contentsOf: url).duration) ?? 0
     }
 
     private func cleanupDraftFiles() throws {
