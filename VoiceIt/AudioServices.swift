@@ -24,6 +24,7 @@ final class AudioRecorderController: NSObject, ObservableObject, @preconcurrency
     @Published private(set) var elapsed: TimeInterval = 0
 
     var onFinished: ((URL, TimeInterval) -> Void)?
+    var onDiscarded: (() -> Void)?
     private var recorder: AVAudioRecorder?
     private var meterTimer: Timer?
     private var interruptionObserver: NSObjectProtocol?
@@ -87,8 +88,12 @@ final class AudioRecorderController: NSObject, ObservableObject, @preconcurrency
         elapsed = duration
         if discard {
             try? FileManager.default.removeItem(at: url)
+            onDiscarded?()
         } else if duration > 0 {
             onFinished?(url, duration)
+        } else {
+            try? FileManager.default.removeItem(at: url)
+            onDiscarded?()
         }
     }
 
